@@ -1,0 +1,6 @@
+{
+  "name": "NetScope",
+  "description": "Local network management and monitoring web app for home and business networks with device discovery, activity timeline, real speed tests, router adapters, and PWA support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
