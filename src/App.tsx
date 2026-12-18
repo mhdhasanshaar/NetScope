@@ -42,6 +42,13 @@ import { RoutersView } from './components/RoutersView';
 import { SettingsView } from './components/SettingsView';
 import { OfflineBanner } from './components/OfflineBanner';
 import { AdminAuthModal } from './components/AdminAuthModal';
+import {
+  STATIC_ROUTER_ADAPTERS,
+  buildBrowserOnlyDemoDataset,
+  buildBrowserOnlyEngineStatus,
+  buildBrowserOnlyNetwork,
+  buildBrowserOnlySummary,
+} from './data/staticAdapters';
 
 const DEFAULT_SETTINGS: AppSettings = {
   language: 'ar',
@@ -97,6 +104,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>({ claimed: false, authenticated: false });
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [engineAvailable, setEngineAvailable] = useState<boolean | null>(null);
 
   const activeNetworkRef = useRef<string | null>(null);
   activeNetworkRef.current = activeNetworkId;
@@ -161,7 +169,57 @@ export default function App() {
     }
   }, []);
 
+  const enterBrowserOnlyMode = useCallback((enableDemo = false) => {
+    const status = buildBrowserOnlyEngineStatus();
+    setEngineAvailable(false);
+    setEngineStatus(status);
+    setAdapters(STATIC_ROUTER_ADAPTERS);
+    setRouterConfig(null);
+    setLoadError(null);
+
+    if (enableDemo) {
+      const demo = buildBrowserOnlyDemoDataset();
+      setSettings((s) => ({ ...s, demoMode: true, activeNetworkId: demo.network.id }));
+      setNetworks([demo.network]);
+      setActiveNetworkId(demo.network.id);
+      setDevices(demo.devices);
+      setLogs(demo.logs);
+      setSpeedTests(demo.speeds);
+      setTraffic({
+        available: true,
+        isDemo: true,
+        sourceLabel: 'Demo Preview Dataset',
+        samples: demo.traffic,
+        topDevices: demo.devices.filter((d) => (d.totalDownloadMb ?? 0) > 0),
+      });
+      setSummary(buildBrowserOnlySummary(demo.network, demo.devices, demo.logs, demo.speeds, demo.traffic, status));
+      return;
+    }
+
+    const net = buildBrowserOnlyNetwork();
+    setSettings((s) => ({ ...s, demoMode: false, activeNetworkId: net.id }));
+    setNetworks([net]);
+    setActiveNetworkId(net.id);
+    setDevices([]);
+    setLogs([]);
+    setSpeedTests([]);
+    setTraffic({
+      available: false,
+      isDemo: false,
+      sourceLabel: 'Unavailable — static browser hosting without local engine',
+      samples: [],
+      topDevices: [],
+    });
+    setSummary(buildBrowserOnlySummary(net, [], [], [], [], status));
+  }, []);
+
   const bootstrap = useCallback(async () => {
+    const healthy = await api.checkEngineHealth();
+    if (!healthy) {
+      enterBrowserOnlyMode(false);
+      return;
+    }
+    setEngineAvailable(true);
     try {
       const [srvSettings, netList, adapterList, status, auth] = await Promise.all([
         api.getSettings(),
@@ -188,14 +246,18 @@ export default function App() {
     } catch (err) {
       setLoadError((err as Error).message);
     }
-  }, [loadNetworkData]);
+  }, [enterBrowserOnlyMode, loadNetworkData]);
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
 
-  // Real-time WebSocket connection to Local Network Engine
+  // Real-time WebSocket connection to Local Network Engine (skipped on static hosting)
   useEffect(() => {
+    if (engineAvailable !== true) {
+      setWsConnected(false);
+      return;
+    }
     let ws: WebSocket | null = null;
     let retryTimer: number | null = null;
     let disposed = false;
@@ -245,10 +307,14 @@ export default function App() {
       if (retryTimer) clearTimeout(retryTimer);
       ws?.close();
     };
-  }, [loadNetworkData]);
+  }, [engineAvailable, loadNetworkData]);
 
   const handleToggleDemo = async (enabled: boolean) => {
     setScanMessage(null);
+    if (engineAvailable === false) {
+      enterBrowserOnlyMode(enabled);
+      return;
+    }
     const res = await api.toggleDemo(enabled);
     setSettings(res.settings);
     setNetworks(res.networks);
@@ -260,6 +326,14 @@ export default function App() {
 
   const handleScan = async () => {
     if (!activeNetworkId) return;
+    if (engineAvailable === false) {
+      setScanMessage(
+        settings.demoMode
+          ? t(lang, 'يعمل في وضع المعاينة التجريبي على استضافة ثابتة. لا يتم فحص شبكة حقيقية.', 'Running in browser Demo preview on static hosting. No LAN scan executed.')
+          : t(lang, 'لا يمكن فحص شبكتك من استضافة ثابتة مثل Vercel. شغّل المحرك محلياً عبر Termux وافتح http://localhost:3000.', 'Cannot scan your home LAN from static hosting (Vercel). Run the engine via Termux and open http://localhost:3000.')
+      );
+      return;
+    }
     setScanning(true);
     setScanMessage(null);
     try {
@@ -274,6 +348,11 @@ export default function App() {
   };
 
   const handleSaveDevice = async (id: string, patch: Partial<DeviceRecord>) => {
+    if (engineAvailable === false) {
+      setDevices((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+      setSelectedDevice((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
+      return;
+    }
     try {
       const updated = await api.updateDevice(id, patch);
       setDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
@@ -296,21 +375,31 @@ export default function App() {
 
   const handleChangeLanguage = (nextLang: Language) => {
     setSettings((s) => ({ ...s, language: nextLang }));
-    void api.updateSettings({ language: nextLang }).catch(() => {});
+    if (engineAvailable === true) {
+      void api.updateSettings({ language: nextLang }).catch(() => {});
+    }
   };
 
   const handleChangeTheme = (nextTheme: ThemeMode) => {
     setSettings((s) => ({ ...s, theme: nextTheme }));
-    void api.updateSettings({ theme: nextTheme }).catch(() => {});
+    if (engineAvailable === true) {
+      void api.updateSettings({ theme: nextTheme }).catch(() => {});
+    }
   };
 
   const handleUpdateNotifications = (patch: Partial<NotificationSettings>) => {
     const merged = { ...settings.notifications, ...patch };
     setSettings((s) => ({ ...s, notifications: merged }));
-    void api.updateSettings({ notifications: merged }).catch(() => {});
+    if (engineAvailable === true) {
+      void api.updateSettings({ notifications: merged }).catch(() => {});
+    }
   };
 
   const handleActivateNetwork = async (id: string) => {
+    if (engineAvailable === false) {
+      setActiveNetworkId(id);
+      return;
+    }
     await api.activateNetwork(id);
     setActiveNetworkId(id);
     setScanMessage(null);
@@ -318,6 +407,10 @@ export default function App() {
   };
 
   const handleCreateNetwork = async (input: { name: string; ssid?: string; subnet?: string; gatewayIp?: string }) => {
+    if (engineAvailable === false) {
+      setLoadError(t(lang, 'حفظ الشبكات يتطلب تشغيل محرك NetScope المحلي (SQLite).', 'Saving networks requires the local NetScope engine (SQLite).'));
+      return;
+    }
     const created = await api.createNetwork(input);
     const list = await api.listNetworks();
     setNetworks(list);
@@ -325,6 +418,7 @@ export default function App() {
   };
 
   const handleDeleteNetwork = async (id: string) => {
+    if (engineAvailable === false) return;
     try {
       const res = await api.deleteNetwork(id);
       const list = await api.listNetworks();
@@ -341,6 +435,10 @@ export default function App() {
 
   const handleClearLogs = async () => {
     if (!activeNetworkId) return;
+    if (engineAvailable === false) {
+      setLogs([]);
+      return;
+    }
     try {
       await api.clearActivity(activeNetworkId);
       await loadNetworkData(activeNetworkId);
@@ -351,6 +449,10 @@ export default function App() {
   };
 
   const handlePurgeAll = async () => {
+    if (engineAvailable === false) {
+      enterBrowserOnlyMode(false);
+      return;
+    }
     try {
       await api.purgeAllData();
       await bootstrap();
@@ -450,7 +552,11 @@ export default function App() {
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <Activity className={`h-3.5 w-3.5 ${wsConnected ? 'text-emerald-500' : 'text-slate-400'}`} />
-              {wsConnected ? t(lang, 'بث لحظي نشط', 'Live link') : t(lang, 'إعادة الاتصال...', 'Reconnecting...')}
+              {engineAvailable === false
+                ? t(lang, 'واجهة متصفح ثابتة', 'Static browser mode')
+                : wsConnected
+                  ? t(lang, 'بث لحظي نشط', 'Live link')
+                  : t(lang, 'إعادة الاتصال...', 'Reconnecting...')}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -575,9 +681,10 @@ export default function App() {
               lang={lang}
               networkId={activeNetworkId}
               history={speedTests}
+              engineAvailable={engineAvailable !== false}
               onSaved={(rec) => {
                 setSpeedTests((prev) => [rec, ...prev]);
-                if (activeNetworkId) void api.getDashboard(activeNetworkId).then(setSummary);
+                if (activeNetworkId && engineAvailable !== false) void api.getDashboard(activeNetworkId).then(setSummary);
               }}
             />
           )}
@@ -602,11 +709,12 @@ export default function App() {
               adapters={adapters}
               config={routerConfig}
               authStatus={authStatus}
+              engineAvailable={engineAvailable !== false}
               onRequireAuth={() => setShowAuthModal(true)}
               onLogout={() => void handleLogout()}
               onConfigUpdated={(next) => {
                 setRouterConfig(next);
-                if (activeNetworkId) void loadNetworkData(activeNetworkId);
+                if (activeNetworkId && engineAvailable !== false) void loadNetworkData(activeNetworkId);
               }}
             />
           )}

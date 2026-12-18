@@ -9,12 +9,13 @@ interface SpeedTestViewProps {
   lang: Language;
   networkId: string;
   history: SpeedTestRecord[];
+  engineAvailable?: boolean;
   onSaved: (record: SpeedTestRecord) => void;
 }
 
 type TestPhase = 'idle' | 'ping' | 'download' | 'upload' | 'saving' | 'done' | 'error';
 
-export function SpeedTestView({ lang, networkId, history, onSaved }: SpeedTestViewProps) {
+export function SpeedTestView({ lang, networkId, history, engineAvailable = true, onSaved }: SpeedTestViewProps) {
   const [phase, setPhase] = useState<TestPhase>('idle');
   const [progress, setProgress] = useState(0);
   const [currentSpeed, setCurrentSpeed] = useState(0);
@@ -29,6 +30,17 @@ export function SpeedTestView({ lang, networkId, history, onSaved }: SpeedTestVi
   const isRunning = phase === 'ping' || phase === 'download' || phase === 'upload' || phase === 'saving';
 
   const runRealSpeedTest = async () => {
+    if (!engineAvailable) {
+      setErrorMsg(
+        t(
+          lang,
+          'اختبار السرعة المباشر يحتاج إلى خادم NetScope المحلي (/api/speedtest). في الاستضافة الثابتة (مثل Vercel) لا تتوفر نقاط القياس.',
+          'Live speed testing requires the NetScope Local Engine (/api/speedtest). Static hosts like Vercel do not include these endpoints.'
+        )
+      );
+      setPhase('error');
+      return;
+    }
     setErrorMsg(null);
     setPhase('ping');
     setProgress(5);

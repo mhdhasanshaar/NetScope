@@ -84,7 +84,9 @@ export function DashboardView({
                 ? t(lang, 'وضع المعاينة التجريبي مُفعّل (بيانات عرض فقط)', 'Demo Preview Mode Enabled (Sample Data Only)')
                 : summary.engineStatus.canRunRawScan
                   ? t(lang, 'محرك الشبكة المحلي جاهز للفحص', 'Local Engine Ready for Scanning')
-                  : t(lang, 'وضع المتصفح / خادم معزول — صلاحيات المسح محدودة', 'Browser / Isolated Host Mode — Limited LAN Access')}
+                  : summary.engineStatus.mode === 'browser_only'
+                    ? t(lang, 'واجهة سحابية ثابتة — بدون محرك محلي متصل', 'Static Web Hosting — No Local Engine Attached')
+                    : t(lang, 'وضع المتصفح / خادم معزول — صلاحيات المسح محدودة', 'Browser / Isolated Host Mode — Limited LAN Access')}
             </p>
             <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
               {demoMode

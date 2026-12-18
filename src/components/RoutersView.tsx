@@ -34,6 +34,7 @@ interface RoutersViewProps {
   adapters: RouterAdapterMeta[];
   config: RouterConfigRecord | null;
   authStatus: AuthStatus;
+  engineAvailable?: boolean;
   onRequireAuth: () => void;
   onLogout: () => void;
   onConfigUpdated: (next: RouterConfigRecord | null) => void;
@@ -53,6 +54,7 @@ export function RoutersView({
   adapters,
   config,
   authStatus,
+  engineAvailable = true,
   onRequireAuth,
   onLogout,
   onConfigUpdated,
@@ -119,6 +121,16 @@ export function RoutersView({
   };
 
   const handleDiscover = async () => {
+    if (!engineAvailable) {
+      setDiscoveryNote(
+        t(
+          lang,
+          'الاكتشاف التلقائي يتطلب تشغيل محرك NetScope المحلي داخل شبكتك (مثل Termux على Android وفتح http://localhost:3000). الاستضافة الثابتة مثل Vercel لا يمكنها الوصول إلى راوتر منزلك.',
+          'Auto-detect requires running the NetScope Local Engine on your LAN (e.g. Termux on Android at http://localhost:3000). Static hosts like Vercel cannot reach your home router.'
+        )
+      );
+      return;
+    }
     setDiscovering(true);
     setDiscoveryNote(null);
     setErrorMsg(null);
@@ -143,6 +155,16 @@ export function RoutersView({
   };
 
   const handleSave = async () => {
+    if (!engineAvailable) {
+      setErrorMsg(
+        t(
+          lang,
+          'حفظ بيانات دخول الراوتر وتشفيرها يتطلب تشغيل المحرك المحلي (Termux / PC) ولا يتم حفظ كلمات المرور داخل استضافة ثابتة.',
+          'Saving encrypted router credentials requires the Local Engine (Termux / PC); secrets are never stored in browser storage.'
+        )
+      );
+      return;
+    }
     if (!authStatus.authenticated) {
       onRequireAuth();
       return;
@@ -273,7 +295,12 @@ export function RoutersView({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {authStatus.authenticated ? (
+          {!engineAvailable ? (
+            <span className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-100 px-3 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+              <Lock className="h-3.5 w-3.5" />
+              {t(lang, 'يتطلب محركاً محلياً', 'Local Engine Required')}
+            </span>
+          ) : authStatus.authenticated ? (
             <button
               type="button"
               onClick={onLogout}

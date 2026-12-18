@@ -68,6 +68,22 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  checkEngineHealth: async (): Promise<boolean> => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch('/api/health', { cache: 'no-store', signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) return false;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) return false;
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; service?: string } | null;
+      return Boolean(body?.ok && body?.service === 'netscope-local-engine');
+    } catch {
+      return false;
+    }
+  },
+
   // Admin Auth
   getAuthStatus: () => request<AuthStatus>('/api/auth/status'),
   claimAdminPasscode: async (passcode: string) => {
